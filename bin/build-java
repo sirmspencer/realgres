@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# compiles the java implementation into classes/, which deps.edn puts on the classpath
+set -euo pipefail
+cd "$(dirname "$0")/.."
+cp=$(clojure -Spath -A:test)
+rm -rf classes
+mkdir -p classes
+javac -nowarn -Xlint:-options --release 21 -cp "$cp" -d classes $(find src -name '*.java')

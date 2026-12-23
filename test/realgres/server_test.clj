@@ -9,7 +9,7 @@
 
 (deftest server-lifecycle
   (testing "binaries unpack once into the cache"
-    (is (.exists (io/file (str (Server/binaries)) "bin/postgres"))))
+    (is (some #(.exists (io/file (str (Server/binaries)) %)) ["bin/postgres" "bin/postgres.exe"])))
   (testing "a launched server takes connections and goes away on stop"
     (let [in (Server/launch)
           run (.getParent (.data in))]

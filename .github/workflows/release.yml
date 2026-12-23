@@ -16,7 +16,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-latest, ubuntu-24.04, ubuntu-24.04-arm, windows-latest]
+        # the intel mac runners queue less than the arm64 ones
+        runner: [macos-15-intel, ubuntu-24.04, ubuntu-24.04-arm, windows-latest]
     runs-on: ${{ matrix.runner }}
     defaults:
       run:

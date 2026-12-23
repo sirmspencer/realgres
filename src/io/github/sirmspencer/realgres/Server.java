@@ -50,6 +50,8 @@ public final class Server {
         return "linux";
     }
 
+    private static boolean windows() { return os().equals("windows"); }
+
     private static String arch() {
         String a = System.getProperty("os.arch").toLowerCase(Locale.ROOT);
         if (a.equals("aarch64") || a.equals("arm64")) return "arm_64";
@@ -208,7 +210,7 @@ public final class Server {
         if (!waitFor(p, 120)) throw new IllegalStateException(String.join(" ", cmd) + " failed:\n" + Files.readString(log));
     }
 
-    private static String bin(String tool) { return binaries().resolve("bin").resolve(tool).toString(); }
+    private static String bin(String tool) { return binaries().resolve("bin").resolve(tool + (windows() ? ".exe" : "")).toString(); }
 
     /** a new cluster in data, owned by role postgres without a password */
     static void initdb(Path data) {
@@ -216,10 +218,11 @@ public final class Server {
             Path log = Files.createTempFile("initdb", ".log");
             try {
                 // en_US.UTF-8 sorts text like a typical server. without it text would sort differently
-                // than in production, so a missing locale is an error rather than a fallback
+                // than in production, so a missing locale is an error rather than a fallback. windows
+                // names the same locale en-US
                 try {
                     run(log, bin("initdb"), "-D", data.toString(), "-U", "postgres", "-A", "trust", "-E", "UTF8",
-                        "--locale=en_US.UTF-8", "--no-sync");
+                        windows() ? "--locale=en-US" : "--locale=en_US.UTF-8", "--no-sync");
                 } catch (IllegalStateException e) {
                     deleteTree(data);
                     throw new IllegalStateException(e.getMessage() + "\ninitdb failed; if the output above names the locale, "
@@ -245,10 +248,10 @@ public final class Server {
     public static final class Instance {
         public final Path data;
         public final int port;
-        public final Process process;
+        public final ProcessHandle process;
         private final Thread hook;
 
-        Instance(Path data, int port, Process process) {
+        Instance(Path data, int port, ProcessHandle process) {
             this.data = data;
             this.port = port;
             this.process = process;
@@ -263,7 +266,7 @@ public final class Server {
 
         private synchronized void stopNow() {
             if (!process.isAlive() && !Files.exists(data.getParent())) return;
-            stopServer(data, process.toHandle());
+            stopServer(data, process);
             deleteTree(data.getParent());
         }
     }
@@ -356,18 +359,32 @@ public final class Server {
             try {
                 int port = freePort();
                 Path log = data.resolve("server.log");
-                // tuned for throwaway data: no fsync, no unix socket
-                Process p = new ProcessBuilder(bin("postgres"), "-D", data.toString(), "-p", Integer.toString(port),
-                    "-h", "localhost", "-k", "", "-F", "-c", "synchronous_commit=off", "-c", "full_page_writes=off",
-                    "-c", "max_connections=200")
-                    .redirectErrorStream(true).redirectOutput(log.toFile()).start();
+                // tuned for throwaway data: no fsync
+                List<String> options = new ArrayList<>(List.of("-p", Integer.toString(port), "-h", "localhost", "-F",
+                    "-c", "synchronous_commit=off", "-c", "full_page_writes=off", "-c", "max_connections=200"));
+                Process p;
+                if (windows()) {
+                    // postgres refuses to run with administrator rights, which pg_ctl drops before starting it
+                    p = new ProcessBuilder(bin("pg_ctl"), "start", "-D", data.toString(), "-l", log.toString(),
+                        "-o", String.join(" ", options))
+                        .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
+                } else {
+                    // no unix socket
+                    List<String> cmd = new ArrayList<>(List.of(bin("postgres"), "-D", data.toString(), "-k", ""));
+                    cmd.addAll(options);
+                    p = new ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(log.toFile()).start();
+                }
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
                 while (System.nanoTime() < deadline) {
-                    if (!p.isAlive()) break;
-                    if (ready(data)) return new Instance(data, port, p);
+                    // on windows p is pg_ctl, which exits once postgres is launched
+                    if (windows() ? !p.isAlive() && p.exitValue() != 0 : !p.isAlive()) break;
+                    if (ready(data)) {
+                        Optional<ProcessHandle> postmaster = windows() ? postmaster(data) : Optional.of(p.toHandle());
+                        if (postmaster.isPresent()) return new Instance(data, port, postmaster.get());
+                    }
                     Thread.sleep(10);
                 }
-                stopServer(data, p.toHandle());
+                stopServer(data, postmaster(data).orElse(p.toHandle()));
                 last = new IllegalStateException("postgres did not start:\n" + Files.readString(log));
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
@@ -413,7 +430,7 @@ public final class Server {
                 try {
                     load(in, init);
                 } finally {
-                    stopServer(data, in.process.toHandle(), "fast");
+                    stopServer(data, in.process, "fast");
                 }
             } catch (RuntimeException e) {
                 deleteTree(build);
@@ -518,6 +535,7 @@ public final class Server {
 
     /** copies a directory tree: a copy-on-write clone where the file system has one */
     static void copyTree(Path from, Path to) throws IOException, InterruptedException {
+        if (windows()) { copyFiles(from, to); return; }
         Path log = Files.createTempFile("cp", ".log");
         try {
             String[] cmd = os().equals("darwin") ? new String[]{"cp", "-c", "-R", from.toString(), to.toString()}
@@ -580,7 +598,7 @@ public final class Server {
             if (lines.isEmpty()) return Optional.empty();
             // a stale pid may belong to another process by now
             return ProcessHandle.of(Long.parseLong(lines.get(0).trim()))
-                .filter(h -> h.info().command().map(c -> c.endsWith("/postgres")).orElse(false));
+                .filter(h -> h.info().command().map(c -> c.endsWith("/postgres") || c.endsWith("\\postgres.exe")).orElse(false));
         } catch (IOException | NumberFormatException e) {
             return Optional.empty();
         }

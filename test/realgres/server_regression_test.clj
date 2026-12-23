@@ -17,19 +17,23 @@
 (defn- perms [^Path path]
   (PosixFilePermissions/toString (Files/getPosixFilePermissions path (make-array LinkOption 0))))
 
+(def ^:private windows? (.startsWith (System/getProperty "os.name") "Windows"))
+
+;; windows has no posix permissions, and postgres does not check them there
 (deftest copy-fallback-keeps-directory-permissions
-  (let [from (temp-dir "pgt-copy-from")
-        sub (.resolve from "base")
-        to (.resolve (temp-dir "pgt-copy-to") "data")
-        owner-only (PosixFilePermissions/fromString "rwx------")]
-    (Files/createDirectories sub (make-array FileAttribute 0))
-    (spit (str (.resolve sub "file")) "contents")
-    (Files/setPosixFilePermissions from owner-only)
-    (Files/setPosixFilePermissions sub owner-only)
-    (call-static "copyFiles" [Path Path] from to)
-    (is (= "rwx------" (perms to)))
-    (is (= "rwx------" (perms (.resolve to "base"))))
-    (is (= "contents" (slurp (str (.resolve to "base/file")))))))
+  (when-not windows?
+   (let [from (temp-dir "pgt-copy-from")
+         sub (.resolve from "base")
+         to (.resolve (temp-dir "pgt-copy-to") "data")
+         owner-only (PosixFilePermissions/fromString "rwx------")]
+     (Files/createDirectories sub (make-array FileAttribute 0))
+     (spit (str (.resolve sub "file")) "contents")
+     (Files/setPosixFilePermissions from owner-only)
+     (Files/setPosixFilePermissions sub owner-only)
+     (call-static "copyFiles" [Path Path] from to)
+     (is (= "rwx------" (perms to)))
+     (is (= "rwx------" (perms (.resolve to "base"))))
+     (is (= "contents" (slurp (str (.resolve to "base/file"))))))))
 
 (deftest clean-stale-spares-young-ownerless-runs
   (let [runs (.resolve ^Path (call-static "cacheRoot" []) "run")

@@ -1,0 +1,84 @@
+# runs the tests on every platform realgres supports. a v* tag then signs the jars,
+# uploads them to maven central and publishes a github release. the central upload
+# waits in the portal until it is published there by hand
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, ubuntu-24.04, ubuntu-24.04-arm, windows-latest]
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: DeLaGuardo/setup-clojure@13.8.0
+        with:
+          cli: latest
+      # maven central rate limits shared runner ips, so reuse downloaded deps
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.gitlibs
+          key: deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('deps.edn', 'pom.xml') }}
+          restore-keys: deps-${{ runner.os }}-${{ runner.arch }}-
+      # initdb needs the en_US.UTF-8 locale
+      - name: locale
+        if: runner.os == 'Linux'
+        run: sudo locale-gen en_US.UTF-8
+      # maven compiles the same way on every platform; the tests read classes/
+      - name: compile
+        run: mvn -B -q compile && rm -rf classes && cp -R target/classes classes
+      # setup-clojure installs the clojure cli on windows as a powershell module
+      - name: test
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            pwsh -NoProfile -Command "clojure -X:test"
+          else
+            clojure -X:test
+          fi
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          server-id: central
+          server-username: CENTRAL_USERNAME
+          server-password: CENTRAL_PASSWORD
+          gpg-private-key: ${{ secrets.GPG_PRIVATE_KEY }}
+          gpg-passphrase: MAVEN_GPG_PASSPHRASE
+      - name: set the version from the tag
+        run: mvn -B org.codehaus.mojo:versions-maven-plugin:2.26.0:set -DnewVersion="${GITHUB_REF_NAME#v}" -DgenerateBackupPoms=false
+      - name: publish to maven central
+        run: mvn -B -P release deploy
+        env:
+          CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
+          CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
+          MAVEN_GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+      - name: github release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF_NAME}" target/*.jar --repo "${GITHUB_REPOSITORY}" --title "${GITHUB_REF_NAME}" --generate-notes

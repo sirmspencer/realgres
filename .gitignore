@@ -5,3 +5,4 @@
 /.lsp/.cache/
 /target/
 /classes/
+.envrc

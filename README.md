@@ -106,9 +106,9 @@ Benchmark: a schema of 40 tables, each with two indexes, a view and 1,000 rows. 
 
 | | Startup with schema loaded | New database per test | Workload |
 |---|---|---|---|
-| zonky embedded-postgres 2.2.3 | 2,812 | 618 | 897 |
-| realgres, first run | 3,380 | 695 | 526 |
-| realgres, later runs | 932 | 681 | 546 |
+| zonky embedded-postgres 2.2.3 | 2,509 | 611 | 628 |
+| realgres, first run | 2,923 | 295 | 376 |
+| realgres, later runs | 789 | 224 | 373 |
 
 The workload is 5,000 single-row inserts in autocommit, 500 indexed lookups, and an update of 1,000 rows.
 

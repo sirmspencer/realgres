@@ -527,7 +527,12 @@ public final class Server {
             try (java.sql.ResultSet rs = st.executeQuery("SELECT 1 FROM pg_database WHERE datname = '" + name.replace("'", "''") + "'")) {
                 if (rs.next()) return;
             }
-            st.execute("CREATE DATABASE \"" + name.replace("\"", "\"\"") + "\" TEMPLATE " + DATABASE);
+            // file_copy skips writing the copy to the wal, which is faster with fsync off. postgres 15 added it
+            boolean fileCopy;
+            try (java.sql.ResultSet rs = st.executeQuery("SHOW server_version_num")) {
+                fileCopy = rs.next() && Integer.parseInt(rs.getString(1)) >= 150000;
+            }
+            st.execute("CREATE DATABASE \"" + name.replace("\"", "\"\"") + "\" TEMPLATE " + DATABASE + (fileCopy ? " STRATEGY FILE_COPY" : ""));
         } catch (java.sql.SQLException e) {
             throw new IllegalStateException(e.getMessage(), e);
         }

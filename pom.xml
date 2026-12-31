@@ -118,8 +118,8 @@
             <extensions>true</extensions>
             <configuration>
               <publishingServerId>central</publishingServerId>
-              <!-- uploads stay in the portal until published by hand -->
-              <autoPublish>false</autoPublish>
+              <!-- publishes as soon as central validates the upload -->
+              <autoPublish>true</autoPublish>
             </configuration>
           </plugin>
         </plugins>

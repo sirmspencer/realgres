@@ -1,6 +1,6 @@
 # runs the tests on every platform realgres supports. a v* tag then signs the jars,
 # uploads them to maven central and publishes a github release. the central upload
-# waits in the portal until it is published there by hand
+# publishes once it validates
 name: release
 
 on:

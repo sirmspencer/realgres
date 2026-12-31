@@ -244,6 +244,15 @@ public final class Server {
         try (ServerSocket s = new ServerSocket(0)) { return s.getLocalPort(); }
     }
 
+    /** whether port can be bound on localhost, where postgres listens */
+    private static boolean portFree(int port) {
+        try (ServerSocket s = new ServerSocket(port, 1, java.net.InetAddress.getLoopbackAddress())) {
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
     /** a running server */
     public static final class Instance {
         public final Path data;
@@ -314,7 +323,10 @@ public final class Server {
     }
 
     /** starts a server on a copy of the cluster for init. paths are Path, File or String */
-    public static Database database(List<?> init) {
+    public static Database database(List<?> init) { return database(init, 0); }
+
+    /** like database(init), on port of localhost; 0 picks a free port */
+    public static Database database(List<?> init, int port) {
         List<Path> paths = new ArrayList<>();
         for (Object o : init) {
             if (o instanceof Path p) paths.add(p);
@@ -322,7 +334,7 @@ public final class Server {
             else if (o instanceof String str) paths.add(Path.of(str));
             else throw new IllegalArgumentException("not a path: " + o);
         }
-        return new Database(launch(paths));
+        return new Database(launch(paths, port));
     }
 
     /** starts a server on a fresh cluster with an empty database */
@@ -330,7 +342,11 @@ public final class Server {
 
     /** starts a server on a copy of the cluster for init, whose database holds what
      *  the init files create. the server stops when the JVM exits, or on stop() */
-    public static Instance launch(List<Path> init) {
+    public static Instance launch(List<Path> init) { return launch(init, 0); }
+
+    /** like launch(init), on port of localhost; 0 picks a free port */
+    public static Instance launch(List<Path> init, int port) {
+        if (port < 0 || port > 65535) throw new IllegalArgumentException("port must be 0 to 65535: " + port);
         cleanStale();
         try {
             Path runs = cacheRoot().resolve("run");
@@ -340,7 +356,7 @@ public final class Server {
             Path data = run.resolve("data");
             try {
                 withLock(cacheRoot().resolve("clusters.lock"), () -> copyTree(cluster(init), data));
-                Instance in = start(data);
+                Instance in = start(data, port);
                 Runtime.getRuntime().addShutdownHook(in.hook);
                 return in;
             } catch (RuntimeException e) {
@@ -353,11 +369,16 @@ public final class Server {
     }
 
     /** starts postgres on data, on a free port of localhost only, waiting until it accepts connections */
-    static Instance start(Path data) {
+    static Instance start(Path data) { return start(data, 0); }
+
+    /** starts postgres on data, on requested of localhost or a free port when it is 0. a free port can
+     *  be taken before postgres binds it, so that case retries; a requested port gets one attempt */
+    static Instance start(Path data, int requested) {
+        if (requested != 0 && !portFree(requested)) throw new IllegalStateException("port " + requested + " is in use");
         IllegalStateException last = null;
-        for (int attempt = 0; attempt < 3; attempt++) {
+        for (int attempt = 0; attempt < (requested == 0 ? 3 : 1); attempt++) {
             try {
-                int port = freePort();
+                int port = requested == 0 ? freePort() : requested;
                 Path log = data.resolve("server.log");
                 // tuned for throwaway data: no fsync
                 List<String> options = new ArrayList<>(List.of("-p", Integer.toString(port), "-h", "localhost", "-F",

@@ -38,7 +38,7 @@ try (Server.Database db = Server.database(List.of("db/schema.sql", "db/seed.sql"
 }
 ```
 
-`Server.database` starts a server on a free localhost port. Its `test` database holds what the init files create. The server stops and its files are removed when the database is closed or the JVM exits.
+`Server.database` starts a server on a free localhost port, or on a given one with `Server.database(files, port)`. Its `test` database holds what the init files create. The server stops and its files are removed when the database is closed or the JVM exits.
 
 Init files are plain SQL, including `pg_dump` output with `COPY` blocks. Statements run in order, and an error names the file and line of the failing statement.
 
@@ -62,6 +62,18 @@ String url = "jdbc:postgresql://localhost:" + db.port() + "/order_test?user=post
 PostgreSQL copies a database only while nothing is connected to it, so close connections to `test` first.
 
 `Server.launch()` starts a server on an empty cluster instead.
+
+### A fixed port
+
+Pass a port when something outside the JVM, such as a tool or a config file, expects the server at a known address:
+
+```java
+try (Server.Database db = Server.database(List.of("db/schema.sql"), 54321)) {
+    // jdbc:postgresql://localhost:54321/test?user=postgres
+}
+```
+
+A port of `0` picks a free one, which is the default. A requested port that is already in use fails at once with an `IllegalStateException`, rather than moving to another port. `Server.launch(files, port)` takes a port the same way.
 
 ### Server settings
 

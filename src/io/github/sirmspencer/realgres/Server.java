@@ -347,6 +347,8 @@ public final class Server {
     /** like launch(init), on port of localhost; 0 picks a free port */
     public static Instance launch(List<Path> init, int port) {
         if (port < 0 || port > 65535) throw new IllegalArgumentException("port must be 0 to 65535: " + port);
+        // before copying the cluster, which on windows takes seconds
+        if (port != 0 && !portFree(port)) throw new IllegalStateException("port " + port + " is in use");
         cleanStale();
         try {
             Path runs = cacheRoot().resolve("run");
@@ -374,7 +376,6 @@ public final class Server {
     /** starts postgres on data, on requested of localhost or a free port when it is 0. a free port can
      *  be taken before postgres binds it, so that case retries; a requested port gets one attempt */
     static Instance start(Path data, int requested) {
-        if (requested != 0 && !portFree(requested)) throw new IllegalStateException("port " + requested + " is in use");
         IllegalStateException last = null;
         for (int attempt = 0; attempt < (requested == 0 ? 3 : 1); attempt++) {
             try {
